@@ -18,21 +18,50 @@
 
 在苹果菜单中打开「关于本机」，按芯片、尺寸或推出年份对照下表。**仅 13 英寸 M5 MacBook Air 经过部分实测**，其余机型按 Apple 公布的规格和轻叩 v1.8 的要求判断。
 
-| 机型 | 屏幕尺寸 | 芯片或推出年份 | 适配情况 |
-| --- | --- | --- | --- |
-| MacBook Air | 13 英寸 | M5（2026 年） | 部分实测 |
-| MacBook Air | 13 英寸 | M1 至 M4，或 2018 至 2020 年的 Intel 机型 | 预计可用 |
-| MacBook Air | 15 英寸 | M2 至 M5 | 预计可用 |
-| MacBook Pro | 13 英寸 | M1、M2 | 预计可用 |
-| MacBook Pro | 14 英寸 | M3 至 M6 标准版 | 预计可用 |
-| MacBook Pro | 14、16 英寸 | M1 至 M5 的 Pro 和 Max 版本 | 预计可用 |
-| MacBook Pro | 13、15、16 英寸 | 2018 至 2020 年的 Intel 机型 | 预计可用 |
-| MacBook Pro | 13、15 英寸 | 2017 年 | 功能受限 |
-| MacBook | 12 英寸 | 2017 年 | 功能受限 |
-| MacBook Neo | 13 英寸 | A18 Pro | 不支持 |
-| MacBook Air | 全部 | 2017 年及以前 | 不支持 |
-| MacBook Pro、MacBook | 全部 | 2016 年及以前 | 不支持 |
-| 台式 Mac、外接妙控板 | — | 所有型号 | 不支持 |
+<table>
+  <thead>
+    <tr><th scope="col">机型</th><th scope="col">屏幕尺寸</th><th scope="col">芯片或推出年份</th><th scope="col">适配情况</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th rowspan="4" scope="rowgroup">MacBook Air</th>
+      <td>13 英寸</td><td>M5（2026 年）</td><td>部分实测</td>
+    </tr>
+    <tr><td>13 英寸</td><td>M1 至 M4，或 2018 至 2020 年的 Intel 机型</td><td>预计可用</td></tr>
+    <tr><td>15 英寸</td><td>M2 至 M5</td><td>预计可用</td></tr>
+    <tr><td>全部</td><td>2017 年及以前</td><td>不支持</td></tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <th rowspan="6" scope="rowgroup">MacBook Pro</th>
+      <td>13 英寸</td><td>M1、M2</td><td>预计可用</td>
+    </tr>
+    <tr><td>14 英寸</td><td>M3 至 M6 标准版</td><td>预计可用</td></tr>
+    <tr><td>14、16 英寸</td><td>M1 至 M5 的 Pro 和 Max 版本</td><td>预计可用</td></tr>
+    <tr><td>13、15、16 英寸</td><td>2018 至 2020 年的 Intel 机型</td><td>预计可用</td></tr>
+    <tr><td>13、15 英寸</td><td>2017 年</td><td>功能受限</td></tr>
+    <tr><td>全部</td><td>2016 年及以前</td><td>不支持</td></tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <th rowspan="2" scope="rowgroup">MacBook</th>
+      <td>12 英寸</td><td>2017 年</td><td>功能受限</td>
+    </tr>
+    <tr><td>全部</td><td>2016 年及以前</td><td>不支持</td></tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <th scope="row">MacBook Neo</th>
+      <td>13 英寸</td><td>A18 Pro</td><td>不支持</td>
+    </tr>
+  </tbody>
+  <tbody>
+    <tr>
+      <th scope="row">台式 Mac、外接妙控板</th>
+      <td>—</td><td>所有型号</td><td>不支持</td>
+    </tr>
+  </tbody>
+</table>
 
 **2017 款 MacBook Pro 和 12 英寸 MacBook** 最高支持 macOS 13。用轻叩调节哔哩哔哩客户端的播放进度需要 macOS 14.2 或更高版本。在这两款机型上，可以尝试用 [Safari 或 Chrome 调节网页视频进度](#网页视频)。
 
