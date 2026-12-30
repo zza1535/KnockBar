@@ -6,6 +6,7 @@ import ServiceManagement
     func requestAccessibility()
     func adjustBrightness(by delta: Double) -> Result<Double, ActionError>
     func adjustVolume(by delta: Double) -> Result<Double, ActionError>
+    func adjustKeyboardBrightness(by delta: Double) -> Result<Double, ActionError>
     func prepareClose()
     func cancelClose()
     func closeFrontWindow() -> Result<Void, ActionError>
@@ -14,7 +15,7 @@ import ServiceManagement
 extension SystemActions: ActionPerforming {}
 
 enum Feedback: Equatable {
-    case brightness(Double), volume(Double), closed, gestureState(Bool), issue(String)
+    case brightness(Double), volume(Double), keyboard(Double), closed, gestureState(Bool), issue(String)
     case playback(elapsed: Double, duration: Double), skip(Double)
 }
 
@@ -36,6 +37,7 @@ extension GestureSettings {
         guard let p = prefs.dictionary(forKey: "gestures") else { return s }
         s.brightnessEnabled = p["brightness"] as? Bool ?? true
         s.volumeEnabled = p["volume"] as? Bool ?? true
+        s.keyboardEnabled = p["keyboard"] as? Bool ?? true
         s.seekEnabled = p["seek"] as? Bool ?? true
         s.closeEnabled = p["close"] as? Bool ?? true
         func number(_ key: String, _ initial: Double, _ range: ClosedRange<Double>) -> Double {
@@ -48,7 +50,7 @@ extension GestureSettings {
         return s
     }
     func store(_ prefs: UserDefaults) {
-        prefs.set(["brightness":brightnessEnabled, "volume":volumeEnabled, "close":closeEnabled,
+        prefs.set(["brightness":brightnessEnabled, "volume":volumeEnabled, "keyboard":keyboardEnabled, "close":closeEnabled,
                    "seek":seekEnabled, "sensitivity":sensitivity, "width":edgeWidth, "pressure":closePressure] as [String: Any],
                   forKey: "gestures")
     }
@@ -112,6 +114,7 @@ final class Hub: ObservableObject {
     @Published private(set) var peak = 0
     @Published private(set) var demoBrightness = 0.5
     @Published private(set) var demoVolume = 0.5
+    @Published private(set) var demoKeyboard = 0.5
     let demoDuration = 180.0
     @Published private(set) var demoElapsed = 90.0
     var onState: ((Connection) -> Void)?
@@ -168,7 +171,9 @@ final class Hub: ObservableObject {
             .flatMap(HapticStrength.init(rawValue:)) ?? .medium
         paused = defaults.bool(forKey: "paused")
         #if !SIMULATED_MENU_INPUT
-        pad.onFrame = { [weak self] frame in self?.receive(frame) }
+        pad.onFrame = { [weak self] frame in
+            self?.receive(frame, dragging: NSEvent.pressedMouseButtons != 0)
+        }
         #endif
     }
 
@@ -224,9 +229,12 @@ final class Hub: ObservableObject {
         onGesturesEnabledChanged?(enabled)
     }
 
-    func readLevel(volume: Bool) -> Double? {
-        let result = volume ? actions.adjustVolume(by: 0) : actions.adjustBrightness(by: 0)
-        return try? result.get()
+    func readLevel(_ metric: Gauge.Metric) -> Double? {
+        switch metric {
+        case .light: try? actions.adjustBrightness(by: 0).get()
+        case .sound: try? actions.adjustVolume(by: 0).get()
+        case .keyboard: try? actions.adjustKeyboardBrightness(by: 0).get()
+        }
     }
 
     func showPanel() {
@@ -251,6 +259,7 @@ final class Hub: ObservableObject {
         peak = 0
         demoBrightness = 0.5
         demoVolume = 0.5
+        demoKeyboard = 0.5
         demoElapsed = demoDuration / 2
         practicing = true
         onPractice?(true)
@@ -337,7 +346,7 @@ final class Hub: ObservableObject {
         slideMuted = false
     }
 
-    func receive(_ frame: PadFrame) {
+    func receive(_ frame: PadFrame, dragging: Bool = false) {
         guard state == .active, !paused, !sleeping else { return }
         let first = !touching && frame.count != 0
         if first { cancelSeek() }
@@ -346,19 +355,41 @@ final class Hub: ObservableObject {
             if !touching { waitForLift = false }
             return
         }
-        if touching && !frame.isFinger {
-            if contact != nil { contact = nil }
+        let pair = frame.isPair
+        if touching && !frame.isFinger && !pair {
+            contact = nil
             clearGesture()
             return
         }
+        let wasPair = engine.trackingPair
+        if wasPair && frame.isFinger {
+            // The first lift ends a keyboard stroke. Apply its final valid
+            // motion, then wait for both fingers to lift before rearming.
+            flush()
+            contact = nil
+            clearGesture()
+            return
+        }
+        let wasSeeking = engine.seeking
+        let action = engine.process(frame, settings: settings, dragging: dragging)
+        if pair {
+            guard engine.trackingPair else {
+                // An ordinary two-finger scroll must discard any pending
+                // single-finger adjustment or uncommitted media jump.
+                contact = nil
+                clearGesture()
+                return
+            }
+            if !wasPair { actions.cancelClose() }
+        }
         if practicing {
             if first { practiceResult = nil; peak = 0; practiceStart = demoElapsed }
-            if frame.isFinger {
-                if uptime - lastDraw > 0.025 || first {
+            if touching {
+                if uptime - lastDraw > 0.025 || first || pair != wasPair {
                     contact = frame
                     lastDraw = uptime
                 }
-                if Int(frame.pressure) > peak { peak = Int(frame.pressure) }
+                if !pair && Int(frame.pressure) > peak { peak = Int(frame.pressure) }
             } else if contact != nil {
                 contact = nil
             }
@@ -367,9 +398,6 @@ final class Hub: ObservableObject {
            frame.x >= 1 - GestureEngine.cornerWidth, frame.y >= 1 - GestureEngine.cornerHeight {
             actions.prepareClose()
         }
-        let wasSeeking = engine.seeking
-        let dragging = NSEvent.pressedMouseButtons != 0
-        let action = engine.process(frame, settings: settings, dragging: dragging)
         if wasSeeking && !engine.seeking && (touching || dragging) { cancelSeek() }
         if !touching {
             if wasSeeking && target != nil { finishSeek() }
@@ -392,6 +420,11 @@ final class Hub: ObservableObject {
                 demoVolume = min(1, max(0, demoVolume + delta))
                 practiceResult = .volume(demoVolume)
                 tick(to: demoVolume, from: previous)
+            case .keyboard(let delta):
+                let previous = demoKeyboard
+                demoKeyboard = min(1, max(0, demoKeyboard + delta))
+                practiceResult = .keyboard(demoKeyboard)
+                tick(to: demoKeyboard, from: previous)
             case .seek(let delta):
                 let previous = demoElapsed
                 travel += 60 * delta
@@ -507,6 +540,7 @@ final class Hub: ObservableObject {
         switch (queued, action) {
         case (.brightness(let a), .brightness(let b)): queued = .brightness(a+b)
         case (.volume(let a), .volume(let b)): queued = .volume(a+b)
+        case (.keyboard(let a), .keyboard(let b)): queued = .keyboard(a+b)
         default: queued = action
         }
         let remaining = 1.0/30 - (uptime - lastUpdate)
@@ -533,6 +567,8 @@ final class Hub: ObservableObject {
             outcome = adjust(delta, using: actions.adjustBrightness(by:)).map(Feedback.brightness)
         case .volume(let delta):
             outcome = adjust(delta, using: actions.adjustVolume(by:)).map(Feedback.volume)
+        case .keyboard(let delta):
+            outcome = adjust(delta, using: actions.adjustKeyboardBrightness(by:)).map(Feedback.keyboard)
         case .close, .seek:
             return
         }

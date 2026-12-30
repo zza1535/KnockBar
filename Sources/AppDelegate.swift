@@ -180,8 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         add("practice","试用手势…",#selector(practice),"t")
         add("gestures","触控板手势",nil)
         items["gestures"]?.submenu = gestures
-        add("brightness","左侧滑动调亮度",#selector(toggleBrightness),to:gestures)
+        add("brightness","左侧滑动调屏幕亮度",#selector(toggleBrightness),to:gestures)
         add("volume","右侧滑动调音量",#selector(toggleVolume),to:gestures)
+        add("keyboard","两侧同时滑动调键盘亮度",#selector(toggleKeyboard),to:gestures)
+        items["keyboard"]?.toolTip = "左右边缘各放一指，同时上滑调亮键盘背光，下滑调暗。"
         add("seek","下缘横滑调进度",#selector(toggleSeek),to:gestures)
         add("close","右上角重按关窗",#selector(toggleClose),to:gestures)
         gestures.addItem(.separator())
@@ -216,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         let settings = hub.settings
         items["brightness"]?.state = settings.brightnessEnabled ? .on : .off
         items["volume"]?.state = settings.volumeEnabled ? .on : .off
+        items["keyboard"]?.state = settings.keyboardEnabled ? .on : .off
         items["seek"]?.state = settings.seekEnabled ? .on : .off
         items["close"]?.state = settings.closeEnabled ? .on : .off
         items["access"]?.title = hub.hasPermission ? "管理窗口权限…" : "允许关闭窗口…"
@@ -232,14 +235,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
     private func refreshLevel() {
         if hub.state == .active {
-            if !hub.settings.volumeEnabled && hub.settings.brightnessEnabled { metric = .light }
-            if !hub.settings.brightnessEnabled && hub.settings.volumeEnabled { metric = .sound }
-            value = hub.readLevel(volume:metric == .sound)
-            if value == nil {
-                let other: Gauge.Metric = metric == .light ? .sound : .light
-                if let alternate = hub.readLevel(volume:other == .sound) {
-                    metric = other
-                    value = alternate
+            let order = [metric] + Gauge.Metric.allCases.filter { $0 != metric }
+            let enabled = order.filter { $0.isEnabled(in: hub.settings) }
+            value = nil
+            for candidate in enabled.isEmpty ? order : enabled {
+                metric = candidate
+                if let reading = hub.readLevel(candidate) {
+                    value = reading
+                    break
                 }
             }
         }
@@ -250,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         switch result {
         case .brightness(let n): metric = .light; value = n
         case .volume(let n): metric = .sound; value = n
+        case .keyboard(let n): metric = .keyboard; value = n
         default: return
         }
         gauge.update(hub.state,metric,value)
@@ -287,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
     @objc private func toggleBrightness() { hub.settings.brightnessEnabled.toggle(); refreshItems() }
     @objc private func toggleVolume() { hub.settings.volumeEnabled.toggle(); refreshItems() }
+    @objc private func toggleKeyboard() { hub.settings.keyboardEnabled.toggle(); refreshItems() }
     @objc private func toggleSeek() { hub.settings.seekEnabled.toggle(); refreshItems() }
     @objc private func toggleClose() { hub.settings.closeEnabled.toggle(); refreshItems() }
     @objc private func toggleLogin() { hub.toggleLogin(); refreshItems() }

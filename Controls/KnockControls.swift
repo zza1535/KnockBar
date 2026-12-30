@@ -28,6 +28,6 @@ struct GestureControl: ControlWidget {
             }.tint(.teal)
         }
         .displayName("触控板手势")
-        .description("暂停或恢复轻叩的亮度、音量、播放进度和关窗手势，保留各项设置。")
+        .description("暂停或恢复轻叩的屏幕亮度、键盘亮度、音量、播放进度和关窗手势，保留各项设置。")
     }
 }

@@ -3,9 +3,23 @@ import AppKit
 /// Draw directly into the native menu, leaving its translucent material visible.
 @MainActor
 final class Gauge: NSView {
-    enum Metric: Equatable {
-        case light, sound
-        var title: String { self == .light ? "屏幕亮度" : "系统音量" }
+    enum Metric: CaseIterable {
+        case light, sound, keyboard
+        var title: String {
+            switch self {
+            case .light: "屏幕亮度"
+            case .sound: "系统音量"
+            case .keyboard: "键盘亮度"
+            }
+        }
+
+        func isEnabled(in settings: GestureSettings) -> Bool {
+            switch self {
+            case .light: settings.brightnessEnabled
+            case .sound: settings.volumeEnabled
+            case .keyboard: settings.keyboardEnabled
+            }
+        }
     }
 
     private(set) var metric: Metric = .light

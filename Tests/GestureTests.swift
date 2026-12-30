@@ -49,6 +49,77 @@ enum GestureTests {
         for path in notSlides { precondition(run(path).isEmpty) }
     }
 
+    static func keyboardSlides() {
+        func pair(_ t: Double, _ left: Double, _ right: Double, reversed: Bool = false) -> PadFrame {
+            let l = PadContact(x: 0.03, y: left, pressure: 30, id: 1)
+            let r = PadContact(x: 0.97, y: right, pressure: 30, id: 2)
+            let (a, b) = reversed ? (r, l) : (l, r)
+            return PadFrame(time: t, count: 2, x: a.x, y: a.y, pressure: a.pressure, id: a.id, second: b)
+        }
+        let start = pair(0, 0.30, 0.55)
+        let rise = pair(0.04, 0.36, 0.59, reversed: true)
+        let fall = pair(0.08, 0.33, 0.56)
+        let still = pair(0.09, 0.332, 0.562)
+        let changes = run([start, rise, fall, still], .init(sensitivity: 1.5))
+        guard changes.count == 2, case .keyboard(let up) = changes[0],
+              case .keyboard(let down) = changes[1] else { fatalError("two-edge motion") }
+        precondition(abs(up - 0.075) < 1e-6 && abs(down + 0.045) < 1e-6)
+        precondition(run([start, pair(0.02, 0.05, 0.10)]) == [.keyboard(-0.12)])
+        precondition(run([start, rise], .init(keyboardEnabled: false)).isEmpty)
+
+        // Either finger can arrive first, even if both single-edge gestures are disabled.
+        for single in [finger(-0.15, 0.03, 0.30), finger(-0.15, 0.97, 0.55, id: 2)] {
+            let config = GestureSettings(brightnessEnabled: false, volumeEnabled: false)
+            guard case .keyboard? = run([single, start, rise], config).first else {
+                fatalError("staggered landing")
+            }
+        }
+        let late = [finger(-0.20, 0.03, 0.30), finger(-0.10, 0.03, 0.30), start, rise]
+        precondition(run(late).isEmpty)
+        precondition(run([finger(-0.03, 0.03, 0.30, id: 7), start, rise]).isEmpty)
+        precondition(run([finger(-0.03, 0.03, 0.30, 150), start, rise]).isEmpty)
+        let active = run([finger(-0.08, 0.03, 0.20), finger(-0.05, 0.03, 0.30), start, rise])
+        guard active.count == 1, case .brightness = active[0] else { fatalError("changed gesture mid-slide") }
+
+        var ordinary = start
+        ordinary.x = 0.43
+        ordinary.second?.x = 0.62
+        var wide = start
+        wide.x = 0.09
+        var wideRise = pair(0.04, 0.36, 0.61)
+        wideRise.x = 0.09
+        precondition(run([wide, wideRise]).isEmpty)
+        precondition(run([wide, wideRise], .init(edgeWidth: 0.10)).count == 1)
+        precondition(run([ordinary, start, rise]).isEmpty)
+        precondition(run([start, pair(0.02, 0.36, 0.49), rise]).isEmpty)
+        precondition(run([start, pair(0.02, 0.30, 0.65), rise]).isEmpty)
+        precondition(run([start, rise, pair(0.06, 0.42, 0.59)]).count == 1)
+        let corner = [pair(0, 0.04, 0.94), pair(0.03, 0.10, 1)] + hold(0.04)
+        guard run(corner).count == 1, case .keyboard? = run(corner).first else {
+            fatalError("close or playback leaked through two-edge gesture")
+        }
+
+        var outside = fall, swapped = fall, pressed = fall, palm = fall, duplicate = fall
+        outside.second?.x = 0.83
+        swapped.id = 5
+        pressed.second?.pressure = 180
+        palm.second?.majorAxis = 30
+        duplicate.second?.id = 1
+        let config = GestureSettings()
+        for interruption in [outside, swapped, pressed, palm, duplicate, finger(0.08, 0.03, 0.33),
+                             PadFrame(time: 0.08, count: 3), pair(0.30, 0.33, 0.56)] {
+            var engine = GestureEngine()
+            precondition(engine.process(start, settings: config) == nil && engine.trackingPair)
+            precondition(engine.process(rise, settings: config) != nil && engine.trackingPair)
+            precondition(engine.process(interruption, settings: config) == nil && !engine.trackingPair)
+            precondition(engine.process(finger(0.12, 0.03, 0.50), settings: config) == nil)
+            precondition(engine.process(pair(0.14, 0.43, 0.66), settings: config) == nil)
+            precondition(engine.process(lift(0.4), settings: config) == nil)
+            precondition(engine.process(start, settings: config) == nil && engine.trackingPair)
+            precondition(engine.process(rise, settings: config, dragging: true) == nil && !engine.trackingPair)
+        }
+    }
+
     static func bottomSlides() {
         let start = finger(0, 0.50, 0.04)
         let stroke = [start, finger(0.02, 0.52, 0.04), finger(0.06, 0.56, 0.05),
@@ -239,9 +310,9 @@ enum GestureTests {
 
     #if TEST_FRAME_DECODER
     static func decoding() {
-        let raw = UnsafeMutableRawPointer.allocate(byteCount: 96, alignment: 8)
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: 192, alignment: 8)
         defer { raw.deallocate() }
-        raw.initializeMemory(as: UInt8.self, repeating: 0, count: 96)
+        raw.initializeMemory(as: UInt8.self, repeating: 0, count: 192)
         func decode() -> PadFrame { .decode(raw, count: 1, time: 1) }
         raw.storeBytes(of: Int32(125), toByteOffset: 16, as: Int32.self)
         raw.storeBytes(of: Float(0.9375), toByteOffset: 32, as: Float.self)
@@ -261,6 +332,24 @@ enum GestureTests {
         raw.storeBytes(of: Int32(4), toByteOffset: 20, as: Int32.self)
         raw.storeBytes(of: Float.nan, toByteOffset: 52, as: Float.self)
         precondition(decode().count == -1)
+        raw.storeBytes(of: Float(22), toByteOffset: 52, as: Float.self)
+        let second = raw.advanced(by: 96)
+        second.storeBytes(of: Int32(126), toByteOffset: 16, as: Int32.self)
+        second.storeBytes(of: Int32(3), toByteOffset: 20, as: Int32.self)
+        second.storeBytes(of: Float(0.03125), toByteOffset: 32, as: Float.self)
+        second.storeBytes(of: Float(0.25), toByteOffset: 36, as: Float.self)
+        second.storeBytes(of: Float(18), toByteOffset: 52, as: Float.self)
+        func both() -> PadFrame { .decode(raw, count: 2, time: 2) }
+        let frame = both()
+        precondition(frame.isPair && !frame.isFinger && frame.id == 125 && frame.pressure == 22)
+        precondition(frame.second == PadContact(x: 0.03125, y: 0.25, pressure: 18, id: 126))
+        raw.storeBytes(of: Int32(5), toByteOffset: 20, as: Int32.self)
+        precondition(both().isFinger && both().id == 126)
+        second.storeBytes(of: Int32(5), toByteOffset: 20, as: Int32.self)
+        precondition(both().count == 0)
+        second.storeBytes(of: Int32(4), toByteOffset: 20, as: Int32.self)
+        second.storeBytes(of: Float.nan, toByteOffset: 52, as: Float.self)
+        precondition(both().count == -1)
         for count in Int32(-1)...3 {
             let frame = PadFrame.decode(nil, count: count, time: 1)
             precondition(frame.count == (count == 1 ? -1 : Int(count)))
@@ -270,6 +359,7 @@ enum GestureTests {
 
     static func main() {
         slides()
+        keyboardSlides()
         bottomSlides()
         seekSpeed()
         seekLifecycle()

@@ -7,11 +7,15 @@ struct Plate: View {
     let tint: Color
     private var outline: RoundedRectangle { RoundedRectangle(cornerRadius: 12, style: .continuous) }
     private var inCorner: Bool {
-        guard hub.settings.closeEnabled, let touch = hub.contact else { return false }
+        guard hub.settings.closeEnabled, let touch = hub.contact, touch.isFinger else { return false }
         return touch.x >= 1 - GestureEngine.cornerWidth && touch.y >= 1 - GestureEngine.cornerHeight
     }
     private var seeking: Bool {
         if case .playback? = hub.practiceResult { return true }
+        return false
+    }
+    private var adjustingKeyboard: Bool {
+        if case .keyboard? = hub.practiceResult { return true }
         return false
     }
     private var slideHint: String {
@@ -20,7 +24,8 @@ struct Plate: View {
         case (true, true): side = "两侧"
         case (true, false): side = "左侧"
         case (false, true): side = "右侧"
-        case (false, false): return "沿底边横滑调节进度"
+        case (false, false):
+            return hub.settings.keyboardEnabled ? "沿左右两边同时上下滑动" : "沿底边横滑调节进度"
         }
         return hub.settings.seekEnabled ? "沿\(side)竖滑，沿底边横滑" : "单指沿\(side)上下滑动"
     }
@@ -34,10 +39,10 @@ struct Plate: View {
             let cornerWidth = GestureEngine.cornerWidth * width
             let cornerHeight = hub.settings.closeEnabled ? GestureEngine.cornerHeight * height : 0
             ZStack {
-                edge(active: hub.settings.brightnessEnabled)
+                edge(active: hub.settings.brightnessEnabled || hub.settings.keyboardEnabled)
                     .frame(width: strip, height: height)
                     .position(x: strip / 2, y: height / 2)
-                edge(active: hub.settings.volumeEnabled)
+                edge(active: hub.settings.volumeEnabled || hub.settings.keyboardEnabled)
                     .frame(width: strip, height: height - cornerHeight)
                     .position(x: width - strip / 2, y: (height + cornerHeight) / 2)
                 edge(active: hub.settings.seekEnabled, horizontal: true)
@@ -48,10 +53,12 @@ struct Plate: View {
                         .position(x: width - cornerWidth / 2, y: cornerHeight / 2)
                 }
                 VStack(spacing: 10) {
-                    HStack(spacing: 24) {
-                        meter("亮度", "sun.max", value: hub.demoBrightness,
+                    HStack(spacing: 9) {
+                        meter("屏幕亮度", "sun.max", value: hub.demoBrightness,
                               enabled: hub.settings.brightnessEnabled,
                               active: hub.practiceResult == .brightness(hub.demoBrightness))
+                        meter("键盘亮度", "keyboard", value: hub.demoKeyboard,
+                              enabled: hub.settings.keyboardEnabled, active: adjustingKeyboard)
                         meter("音量", "speaker.wave.2", value: hub.demoVolume,
                               enabled: hub.settings.volumeEnabled,
                               active: hub.practiceResult == .volume(hub.demoVolume))
@@ -71,13 +78,12 @@ struct Plate: View {
                 }
                 .position(x: width / 2, y: (height - bottom) / 2)
                 if let touch = hub.contact {
-                    let diameter = 15 + 12 * min(1, touch.pressure / hub.settings.closePressure)
-                    Circle().fill(tint.opacity(0.18))
-                        .overlay(Circle().strokeBorder(tint, lineWidth: 1.6))
-                        .overlay(Circle().fill(tint).frame(width: 5, height: 5))
-                        .frame(width: diameter, height: diameter)
+                    marker(pressure: touch.pressure)
                         .position(x: touch.x * width, y: (1 - touch.y) * height)
-                        .accessibilityHidden(true)
+                    if let other = touch.second {
+                        marker(pressure: other.pressure)
+                            .position(x: other.x * width, y: (1 - other.y) * height)
+                    }
                 }
             }
             .frame(width: width, height: height)
@@ -88,9 +94,18 @@ struct Plate: View {
         .contentShape(Rectangle())
     }
 
+    private func marker(pressure: Double) -> some View {
+        let diameter = 15 + 12 * min(1, pressure / hub.settings.closePressure)
+        return Circle().fill(tint.opacity(0.18))
+            .overlay(Circle().strokeBorder(tint, lineWidth: 1.6))
+            .overlay(Circle().fill(tint).frame(width: 5, height: 5))
+            .frame(width: diameter, height: diameter)
+            .accessibilityHidden(true)
+    }
+
     private func edge(active: Bool, horizontal: Bool = false) -> some View {
         Rectangle()
-            .fill(tint.opacity(horizontal && seeking ? 0.24 : 0.11))
+            .fill(tint.opacity((horizontal ? seeking : adjustingKeyboard) ? 0.24 : 0.11))
             .overlay {
                 Path { path in
                     path.move(to: CGPoint(x: 3, y: 0))
@@ -133,11 +148,11 @@ struct Plate: View {
                 .monospacedDigit()
             ZStack(alignment: .leading) {
                 Capsule().fill(.secondary.opacity(0.23))
-                Capsule().fill(tint).frame(width: enabled ? 59 * value : 0)
+                Capsule().fill(tint).frame(width: enabled ? 50 * value : 0)
             }
-            .frame(width: 59, height: 3)
+            .frame(width: 50, height: 3)
         }
-        .frame(width: 65)
+        .frame(width: 54)
         .foregroundStyle(active ? tint : .primary)
         .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .combine)
@@ -148,13 +163,18 @@ struct Plate: View {
     @ViewBuilder private var status: some View {
         if hub.practiceResult == .closed {
             Text("已识别关窗手势").foregroundStyle(tint)
+        } else if adjustingKeyboard {
+            Text("正在模拟调节键盘亮度").foregroundStyle(tint)
+        } else if hub.contact?.isPair == true {
+            Text("两指同时上滑或下滑").foregroundStyle(tint)
         } else if inCorner {
             Text("保持重按 0.25 秒").foregroundStyle(tint)
         } else if seeking {
             let jump = hub.practiceJump
             Text(jump == 0 ? "已回到起点" : (jump > 0 ? "快进 " : "快退 ") + "\(abs(jump)) 秒 · 快滑跳得更远")
                 .monospacedDigit().foregroundStyle(tint)
-        } else if !hub.settings.seekEnabled && !hub.settings.volumeEnabled && !hub.settings.brightnessEnabled {
+        } else if !hub.settings.seekEnabled && !hub.settings.volumeEnabled &&
+                    !hub.settings.brightnessEnabled && !hub.settings.keyboardEnabled {
             Text(hub.settings.closeEnabled ? "在右上角重按 0.25 秒" : "请先启用手势")
         } else {
             Text(slideHint).foregroundStyle(.secondary)

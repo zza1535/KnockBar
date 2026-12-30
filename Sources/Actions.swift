@@ -5,13 +5,15 @@ import CoreAudio
 import Darwin
 
 enum ActionError: Error, LocalizedError {
-    case display, brightness, output, volume, muted
+    case display, brightness, keyboard, keyboardBrightness, output, volume, muted
     case permission, window, changed, unconfirmed
 
     var errorDescription: String? {
         switch self {
         case .display: "未找到正在使用的内置屏幕"
         case .brightness: "无法调节内置屏幕亮度"
+        case .keyboard: "内置键盘背光不可用"
+        case .keyboardBrightness: "无法调节键盘亮度"
         case .output: "当前输出设备不支持音量调节"
         case .volume: "音量调节失败，请检查输出设备"
         case .muted: "请先在输出设备上解除静音"
@@ -51,14 +53,53 @@ private struct DisplayServices {
     }
 }
 
+// Only the built-in keyboard is eligible. Resolve the private API lazily and
+// check its Objective-C signatures before using optional dynamic dispatch.
+@objc private protocol KeyboardBrightnessAPI {
+    func copyKeyboardBacklightIDs() -> NSArray?
+    func isKeyboardBuiltIn(_ id: UInt64) -> Bool
+    func brightness(forKeyboard id: UInt64) -> Float
+    func setBrightness(_ brightness: Float, forKeyboard id: UInt64) -> Bool
+}
+
+private struct KeyboardBacklight {
+    private let client: AnyObject
+
+    init?() {
+        let path = "/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness"
+        guard dlopen(path, RTLD_LOCAL | RTLD_NOW) != nil,
+              let type = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return nil }
+        for selector in [#selector(KeyboardBrightnessAPI.copyKeyboardBacklightIDs),
+                         #selector(KeyboardBrightnessAPI.isKeyboardBuiltIn),
+                         #selector(KeyboardBrightnessAPI.brightness(forKeyboard:)),
+                         #selector(KeyboardBrightnessAPI.setBrightness(_:forKeyboard:))] {
+            let signature = protocol_getMethodDescription(KeyboardBrightnessAPI.self, selector, true, true)
+            guard let expected = signature.types, let method = class_getInstanceMethod(type, selector),
+                  let actual = method_getTypeEncoding(method), strcmp(expected, actual) == 0 else { return nil }
+        }
+        client = type.init()
+    }
+
+    func current() -> (id: UInt64, level: Double)? {
+        guard let ids = client.copyKeyboardBacklightIDs?() as? [NSNumber],
+              let id = ids.lazy.map(\.uint64Value).first(where: { client.isKeyboardBuiltIn?($0) == true }),
+              let value = client.brightness?(forKeyboard: id), (0...1).contains(value) else { return nil }
+        return (id, Double(value))
+    }
+
+    func set(_ level: Double, for id: UInt64) -> Bool {
+        client.setBrightness?(Float(level), forKeyboard: id) == true
+    }
+}
+
 // Some output devices quantize volume. Display brightness can also take a few
 // frames to settle. Keep fractional deltas only within a short run on one device.
-private struct Level {
-    let id: UInt32
+private struct Level<Device: Equatable> {
+    let id: Device
     let target: Double
     let time = ProcessInfo.processInfo.systemUptime
 
-    func base(for device: UInt32, reading: Double) -> Double {
+    func base(for device: Device, reading: Double) -> Double {
         guard device == id, ProcessInfo.processInfo.systemUptime - time < 0.18,
               abs(target - reading) < 0.16 else { return reading }
         return target
@@ -116,8 +157,10 @@ private struct AudioControl {
 @MainActor
 final class SystemActions {
     private static let displays = DisplayServices()
-    private var brightness: Level?
-    private var volume: Level?
+    private static let keyboard = KeyboardBacklight()
+    private var brightness: Level<CGDirectDisplayID>?
+    private var keyboardBrightness: Level<UInt64>?
+    private var volume: Level<AudioDeviceID>?
     private var pendingClose: Result<CloseTarget, ActionError>?
     private var requestedAccess = false
 
@@ -136,6 +179,23 @@ final class SystemActions {
             return .failure(.brightness)
         }
         brightness = Level(id: id, target: target)
+        return .success(target)
+    }
+
+    func adjustKeyboardBrightness(by delta: Double) -> Result<Double, ActionError> {
+        guard delta.isFinite else { return .failure(.keyboardBrightness) }
+        guard let api = Self.keyboard, let (id, measured) = api.current() else {
+            keyboardBrightness = nil
+            return .failure(.keyboard)
+        }
+        guard delta != 0 else { return .success(measured) }
+        let base = keyboardBrightness?.base(for: id, reading: measured) ?? measured
+        let target = min(1, max(0, base + delta))
+        guard api.set(target, for: id) else {
+            keyboardBrightness = nil
+            return .failure(.keyboardBrightness)
+        }
+        keyboardBrightness = Level(id: id, target: target)
         return .success(target)
     }
 

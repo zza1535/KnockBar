@@ -115,6 +115,8 @@ private struct FeedbackPlate: View {
             switch display.value {
             case .brightness(let n):
                 meter(n, icon: "sun.max.fill", label: "屏幕亮度", color: tint)
+            case .keyboard(let n):
+                meter(n, icon: "keyboard.fill", label: "键盘亮度", color: tint)
             case .volume(let n):
                 meter(n, icon: n == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
                       label: "系统音量", color: tint)

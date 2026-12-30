@@ -45,29 +45,56 @@ private struct MTFunctions {
 }
 
 extension PadFrame {
-    // The private 64-bit MTTouch layout used by MultitouchSupport. Never
-    // retain the driver-owned buffer or walk past the first contact.
-    static func decode(_ bytes: UnsafeRawPointer?, count: Int32, time: Double) -> PadFrame {
-        let release = PadFrame(time: time, count: 0)
-        let invalid = PadFrame(time: time, count: -1)
-        if count == 0 { return release }
-        if count > 1 { return PadFrame(time: time, count: Int(count)) }
-        guard count == 1, let bytes else { return invalid }
-        let state = bytes.loadUnaligned(fromByteOffset: 20, as: Int32.self)
-        guard (0...7).contains(state) else { return invalid }
-        guard state == 3 || state == 4 else { return release }
+    // The private 64-bit MTTouch layout used by MultitouchSupport (96 bytes,
+    // ending in a Float density at offset 92). Copy at most two contacts.
+    private static let stride = 96
+
+    private static func readContact(_ bytes: UnsafeRawPointer) -> PadContact? {
         func value(at offset: Int) -> Double {
             Double(bytes.loadUnaligned(fromByteOffset: offset, as: Float.self))
         }
         let x = value(at: 32), y = value(at: 36)
         // A fingertip overlapping the physical edge may extend just outside.
-        guard (-0.02...1.02).contains(x), (-0.02...1.02).contains(y) else { return invalid }
-        let result = PadFrame(
-            time: time, count: 1, x: min(1, max(0, x)), y: min(1, max(0, y)),
-            pressure: value(at: 52), id: bytes.loadUnaligned(fromByteOffset: 16, as: Int32.self),
+        guard (-0.02...1.02).contains(x), (-0.02...1.02).contains(y) else { return nil }
+        return PadContact(
+            x: min(1, max(0, x)), y: min(1, max(0, y)), pressure: value(at: 52),
+            id: bytes.loadUnaligned(fromByteOffset: 16, as: Int32.self),
             majorAxis: value(at: 60), minorAxis: value(at: 64)
         )
-        return result.isFinger ? result : invalid
+    }
+
+    fileprivate static func continuing(_ bytes: UnsafeRawPointer?, count: Int32) -> Bool {
+        guard let bytes, count == 1 || count == 2 else { return false }
+        return bytes.loadUnaligned(fromByteOffset: 20, as: Int32.self) == 4 ||
+            (count == 2 && bytes.loadUnaligned(fromByteOffset: stride + 20, as: Int32.self) == 4)
+    }
+
+    static func decode(_ bytes: UnsafeRawPointer?, count: Int32, time: Double) -> PadFrame {
+        let release = PadFrame(time: time, count: 0)
+        let invalid = PadFrame(time: time, count: -1)
+        if count == 0 { return release }
+        guard let bytes, count == 1 || count == 2 else {
+            return count > 1 ? PadFrame(time: time, count: Int(count)) : invalid
+        }
+        var result = release
+        for index in 0..<Int(count) {
+            let record = bytes.advanced(by: index * stride)
+            let stage = record.loadUnaligned(fromByteOffset: 20, as: Int32.self)
+            guard (0...7).contains(stage) else { return invalid }
+            // Ignore hover and break records. A 2 → 1 transition still blocks
+            // the remaining finger until the engine observes a full release.
+            guard stage == 3 || stage == 4 else { continue }
+            guard let touch = readContact(record), touch.valid else { return invalid }
+            if result.count == 0 {
+                result = PadFrame(time: time, count: 1, x: touch.x, y: touch.y, pressure: touch.pressure,
+                                  id: touch.id, majorAxis: touch.majorAxis, minorAxis: touch.minorAxis)
+            } else {
+                guard touch.id != result.id else { return invalid }
+                result.count = 2
+                result.second = touch
+            }
+        }
+        return result
     }
 }
 
@@ -75,7 +102,7 @@ private func receiveMTFrame(_ device: MTDevice?, _ bytes: UnsafeRawPointer?, _ c
                             _ timestamp: Double, _ number: Int32) {
     let time = ProcessInfo.processInfo.systemUptime
     let frame = PadFrame.decode(bytes, count: count, time: time)
-    let continuing = frame.count == 1 && bytes?.loadUnaligned(fromByteOffset: 20, as: Int32.self) == 4
+    let continuing = PadFrame.continuing(bytes, count: count)
     let source = UInt(bitPattern: device)
     DispatchQueue.main.async { Touchpad.deliver(frame, source: source, continuing: continuing) }
 }

@@ -80,7 +80,7 @@ struct MainPanel: View {
                 Toggle("震动反馈", isOn: $hub.hapticsEnabled)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("沿边缘调节亮度、音量或播放进度时提供触控板反馈")
+                    .help("调节屏幕亮度、键盘亮度、音量或播放进度时提供触控板反馈")
                 HStack {
                     Text("震感强度")
                     Spacer()
@@ -103,7 +103,7 @@ struct MainPanel: View {
             Divider()
             HStack {
                 Toggle("显示调节提示", isOn: $hub.feedbackEnabled)
-                    .help("调节时显示亮度、音量或播放进度")
+                    .help("调节时显示屏幕亮度、键盘亮度、音量或播放进度")
                 Spacer(minLength: 8)
                 Toggle("常驻菜单栏", isOn: $hub.showMenuBarIcon)
                     .accessibilityIdentifier("KnockBarMenuBarVisibility")
@@ -177,6 +177,10 @@ struct MainPanel: View {
             .font(.system(size: 12).monospacedDigit())
             Divider()
             VStack(alignment: .leading, spacing: 4) {
+                if hub.settings.keyboardEnabled {
+                    Text("左右边缘各放一指，同时上下滑动调节键盘亮度。")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text("试用时只模拟调节和关窗。按 Esc 退出试用。")
                 Text("重按前请将鼠标指针移到图内，避免误点。")
             }

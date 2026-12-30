@@ -22,6 +22,9 @@ import SwiftUI
     var accessibilityGranted = false
     var light = 0.5
     var volume = 0.5
+    var keyboard = 0.5
+    var keyboardAvailable = true
+    var keyboardWrites = 0
     var prepared = false
     var samples: [HapticStrength] = []
     var ticks: Int { samples.count }
@@ -36,6 +39,12 @@ import SwiftUI
     func adjustVolume(by delta: Double) -> Result<Double,ActionError> {
         volume += delta
         return .success(volume)
+    }
+    func adjustKeyboardBrightness(by delta: Double) -> Result<Double,ActionError> {
+        if delta != 0 { keyboardWrites += 1 }
+        guard keyboardAvailable else { return .failure(.keyboard) }
+        keyboard = min(1, max(0, keyboard + delta))
+        return .success(keyboard)
     }
     func prepareClose() { prepared = true; prepares += 1 }
     func cancelClose() { prepared = false }
@@ -55,6 +64,8 @@ enum MenuTests {
         app.applicationIconImage = NSImage(contentsOfFile:"Resources/Knock.icns")
         let suite = "local.knockbar.tests." + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
+        prefs.set(["brightness":true, "volume":true, "seek":true, "close":true], forKey:"gestures")
+        check(GestureSettings.load(prefs).keyboardEnabled, "keyboard defaults on for pre-1.9 preferences")
         let fake = SimulatedActions()
         let playback = TestPlayback()
         let access = PermissionCenter(defaults: prefs) { item, prompt in
@@ -285,6 +296,10 @@ enum MenuTests {
         invoke(sub,"volume")
         check(!hub.settings.volumeEnabled, "volume submenu")
         invoke(sub,"volume")
+        invoke(sub,"keyboard")
+        check(!hub.settings.keyboardEnabled && !GestureSettings.load(prefs).keyboardEnabled,
+              "keyboard submenu persists separately from the single-finger edges")
+        invoke(sub,"keyboard")
         invoke(sub,"seek")
         check(!hub.settings.seekEnabled && !GestureSettings.load(prefs).seekEnabled, "seek preference")
         invoke(sub,"seek")
@@ -305,6 +320,11 @@ enum MenuTests {
             hub.receive(PadFrame(time:t,count:1,x:x,y:y,pressure:pressure))
         }
         func up() {t += 0.04; hub.receive(PadFrame(time:t,count:0))}
+        func pair(_ y: Double, left: Double = 0.03, right: Double = 0.97) {
+            t += 0.03
+            hub.receive(PadFrame(time:t,count:2,x:left,y:y,pressure:30,id:1,
+                                 second: PadContact(x:right,y:y,pressure:27,id:2)))
+        }
         func slide(_ x:Double,_ origin:Double,_ step:Double) {
             up()
             for i in 0...5 { touch(x,origin+step*Double(i)) }
@@ -332,6 +352,16 @@ enum MenuTests {
               "practice must never look up a player")
         try? await Task.sleep(for:.milliseconds(100))
         snapshot(root,"practice")
+        pair(0.48)
+        try? await Task.sleep(for:.milliseconds(34))
+        pair(0.56)
+        check(hub.contact?.isPair == true && hub.practiceResult == .keyboard(hub.demoKeyboard) &&
+              abs(hub.demoKeyboard - 0.58) < 0.0001 && simulated.keyboardWrites == 0 &&
+              hub.peak == 0 && playback.captures == 0,
+              "paired practice changes only the simulated keyboard (practicing=\(hub.practicing), level=\(hub.demoKeyboard), contact=\(hub.contact?.count ?? 0), peak=\(hub.peak))")
+        try? await Task.sleep(for:.milliseconds(55))
+        snapshot(root,"practice-keyboard")
+        up()
         touch(0.07,0.035)
         touch(0.96,0.035)
         check(hub.demoElapsed == hub.demoDuration,"fast slide clamps the practice preview")
@@ -398,6 +428,7 @@ enum MenuTests {
         try? await Task.sleep(for:.milliseconds(140))
         snapshot(options,"dark")
 
+        check(popover.isShown, "settings remained visible before corner test")
         press()
         check(simulated.prepares == 0 && simulated.closes == 0,"popover prevents closing other windows")
         popover.performClose(nil)
@@ -429,6 +460,42 @@ enum MenuTests {
         touch(0.03,0.72)
         up()
         check(beforeSecond == simulated.light,"cancel queued tail on second finger")
+        try? await Task.sleep(for:.milliseconds(85))
+        let beforePair = (simulated.light, simulated.volume, simulated.prepares, simulated.closes)
+        let ticksBeforePair = simulated.ticks
+        touch(0.03,0.29)
+        pair(0.30)
+        pair(0.36)
+        pair(0.44)
+        pair(0.51)
+        touch(0.03,0.52)
+        touch(0.03,0.71)
+        up()
+        check(abs(simulated.keyboard - 0.71) < 0.0001 && gauge.metric == .keyboard && gauge.percent == 71 &&
+              simulated.messages.last == .keyboard(simulated.keyboard) && simulated.ticks > ticksBeforePair,
+              "keyboard slide flushes on first lift, updates gauge, haptics and HUD")
+        check((simulated.light, simulated.volume, simulated.prepares, simulated.closes) == beforePair &&
+              playback.captures == 0, "no single-finger action during or after a paired gesture")
+        delegate.menuWillOpen(menu)
+        check(gauge.metric == .keyboard && gauge.percent == 71, "menu refresh reads keyboard brightness")
+        delegate.menuDidClose(menu)
+        let beforeDisabled = simulated.keyboardWrites
+        invoke(sub,"keyboard")
+        pair(0.61); pair(0.54); up()
+        invoke(sub,"keyboard")
+        pair(0.43,left:0.4,right:0.5); pair(0.50,left:0.4,right:0.5); up()
+        check(simulated.keyboardWrites == beforeDisabled, "off switch and ordinary two-finger scroll")
+        invoke(sub,"brightness")
+        invoke(sub,"volume")
+        pair(0.75); pair(0.65); up()
+        check(abs(simulated.keyboard - 0.61) < 0.0001, "both single edges can be disabled independently")
+        invoke(sub,"brightness")
+        invoke(sub,"volume")
+        simulated.keyboardAvailable = false
+        pair(0.24); pair(0.30); up()
+        check(simulated.messages.last == .issue(ActionError.keyboard.localizedDescription),
+              "keyboard unavailable reports an error without adjusting another level")
+        simulated.keyboardAvailable = true
         try? await Task.sleep(for:.milliseconds(85))
         let firstTick = simulated.ticks
         touch(0.35,0.03)
@@ -487,6 +554,9 @@ enum MenuTests {
         invoke(menu,"pause")
         hub.setGesturesEnabled(false)
         check(!hub.gesturesEnabled && hub.state == .paused,"pause")
+        let pausedWrites = simulated.keyboardWrites
+        pair(0.38); pair(0.46); up()
+        check(simulated.keyboardWrites == pausedWrites, "master switch prevents keyboard writes")
         slide(0.04,0.1,0.06)
         slide(0.96,0.75,-0.05)
         touch(0.3,0.03)
@@ -520,6 +590,9 @@ enum MenuTests {
         if let window = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible && $0.ignoresMouseEvents && $0.frame.width == 300 }),
            let hud = window.contentView {
             snapshot(hud,"hud")
+            delegate.overlay.show(.keyboard(0.62))
+            try? await Task.sleep(for:.milliseconds(90))
+            snapshot(hud,"hud-keyboard")
             delegate.overlay.show(.playback(elapsed:1218,duration:5475))
             try? await Task.sleep(for:.milliseconds(90))
             snapshot(hud,"hud-playback")
